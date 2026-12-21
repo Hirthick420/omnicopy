@@ -72,9 +72,9 @@ class PaginatedResponse(BaseModel,Generic[T]):
 
 
 @app.get("/campaigns", response_model=PaginatedResponse[list[Campaign]])
-async def read_campaigns(request: Request, session: SessionDep, page : int = Query(1, ge=1), page_size : int = Query(20,ge=1)):
+async def read_campaigns(request: Request, session: SessionDep, offset : int = Query(0, ge=0), page_size : int = Query(20,ge=1)):
     limit = page_size
-    offset = (page - 1) * limit
+
     data = session.exec(select(Campaign).order_by(Campaign.campaign_id).offset(offset).limit(limit)).all()
 
     base_url = str(request.url).split('?')[0]
@@ -82,11 +82,12 @@ async def read_campaigns(request: Request, session: SessionDep, page : int = Que
 
     #total = session.exec(select(func.count()).select_from(Campaign)).one() #calculate all rows from the db
 
-    next_url = f"{base_url}?page={page+1}&page_size={limit}"
+    next_url = f"{base_url}?offset={offset+limit}&page_size={limit}"
 
-
-    prev_url = f"{base_url}?page={page-1}&page_size={limit}"
-
+    if offset>0:
+        prev_url = f"{base_url}?offset={max(0,offset-limit)}&page_size={limit}"
+    else:
+        prev_url = None
 
 
     return {
