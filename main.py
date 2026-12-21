@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query, Request
 from datetime import datetime, timezone
 from typing import Annotated, Any, Generic, Optional, TypeVar
 from random import randint
@@ -6,7 +6,8 @@ from random import randint
 from fastapi.concurrency import asynccontextmanager
 from fastapi.params import Depends
 from pydantic import BaseModel
-from sqlmodel import Field, SQLModel, Session, create_engine, select
+from sqlalchemy import func
+from sqlmodel import Field, SQLModel, Session, create_engine, select, func
 
 
 class Campaign(SQLModel, table = True):
@@ -50,21 +51,7 @@ async def lifespan(app:FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
-data : Any = [
-    {
-        "campaign_id" : 1,
-        "name" : "Summer Launch",
-        "created_at" : datetime.now(),
-        "due_date" : datetime.now()
-    },
-    {
-        "campaign_id" : 2,
-        "name" : "Black Launch",
-        "created_at" : datetime.now(),
-        "due_date" : datetime.now()
-    }
 
-]
 @app.get("/")
 async def root():
     return {"message": "Xmas Timeeeeee"}
@@ -77,11 +64,36 @@ class Response(BaseModel,Generic[T]):
 class CampaignResponse(BaseModel):
     campaigns: list[Campaign]
 
+class PaginatedResponse(BaseModel,Generic[T]):
+    data : T
+    next : Optional[str]
+    prev : Optional[str]
 
-@app.get("/campaigns", response_model=Response[list[Campaign]])
-async def read_campaigns(session: SessionDep):
-    data = session.exec(select(Campaign)).all()
-    return {"data":data}
+
+
+@app.get("/campaigns", response_model=PaginatedResponse[list[Campaign]])
+async def read_campaigns(request: Request, session: SessionDep, page : int = Query(1, ge=1), page_size : int = Query(20,ge=1)):
+    limit = page_size
+    offset = (page - 1) * limit
+    data = session.exec(select(Campaign).order_by(Campaign.campaign_id).offset(offset).limit(limit)).all()
+
+    base_url = str(request.url).split('?')[0]
+    print(base_url)
+
+    #total = session.exec(select(func.count()).select_from(Campaign)).one() #calculate all rows from the db
+
+    next_url = f"{base_url}?page={page+1}&page_size={limit}"
+
+
+    prev_url = f"{base_url}?page={page-1}&page_size={limit}"
+
+
+
+    return {
+        "next" : next_url,
+        "prev" : prev_url,
+        "data":data
+        }
 
 @app.get("/campaigns/{id}",response_model=Response[Campaign])
 async def read_campaigns(id: int, session: SessionDep):
@@ -97,6 +109,17 @@ async def create_campaigns(campaigns:CreateCampaign, session: SessionDep):
     session.commit()
     session.refresh(db_campaign)
     return{"data":db_campaign}
+
+@app.post("/campaigns/bulk", response_model=Response[list[Campaign]])
+async def create_campaigns_bulk(campaigns: list[CreateCampaign],session: SessionDep):
+    db_campaigns = [Campaign.model_validate(campaign) for campaign in campaigns]
+    session.add_all(db_campaigns)
+    session.commit()
+
+    for campaign in db_campaigns:
+        session.refresh(campaign)
+
+    return {"data": db_campaigns}
 
 @app.put("/campaigns/{id}",response_model=Response[Campaign])
 async def update_campaigns(id:int, campaign: CreateCampaign, session: SessionDep):
